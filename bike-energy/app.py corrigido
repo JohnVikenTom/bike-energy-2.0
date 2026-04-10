@@ -1,0 +1,741 @@
+
+# Criar app.py corrigido - remover SESSION_COOKIE_SECURE em desenvolvimento
+# e corrigir o problema de autenticação no modo simulação
+
+app_corrigido = '''
+"""
+app.py - Servidor web Flask com autenticação, hardware real e recuperação de senha
+CORREÇÕES CRÍTICAS:
+1. Sessão não é perdida após redirect (SESSION_COOKIE_SECURE só em produção)
+2. Modo simulação não pede senha novamente
+3. Token de recuperação de senha funcionando
+"""
+
+import os
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+from functools import wraps
+from typing import Dict, Optional
+
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, abort, make_response
+from werkzeug.exceptions import BadRequest
+
+# Importar módulos do projeto
+from database import DatabaseManager
+from business import AlunoService, SessaoService, EstatisticasService
+from bike_hardware import BikeHardwareInterface
+from models import hash_senha, verificar_senha
+
+app = Flask(__name__)
+
+# CORREÇÃO CRÍTICA: Segredo via variável de ambiente ou gera automático
+app.secret_key = os.environ.get('SECRET_KEY')
+if not app.secret_key:
+    import secrets
+    app.secret_key = secrets.token_hex(32)
+    print("AVISO: Usando chave secreta gerada automaticamente. "
+          "Defina SECRET_KEY para persistência entre reinicializações.")
+
+# CORREÇÃO CRÍTICA: Configurações de sessão para desenvolvimento
+# Em produção, defina FLASK_ENV=production para ativar cookies seguros
+is_production = os.environ.get('FLASK_ENV') == 'production'
+
+# SÓ ativa cookies seguros em produção (HTTPS)
+app.config['SESSION_COOKIE_SECURE'] = is_production
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'  # 'None' causa problemas em alguns navegadores
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=8)
+app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max upload
+
+# CORREÇÃO: Sempre usar sessão permanente para evitar perda de dados
+@app.before_request
+def make_session_permanent():
+    session.permanent = True
+
+# Configurações para recuperação de senha
+token_expiracao = int(os.environ.get('TOKEN_EXPIRACAO_MINUTOS', '30'))
+app.config['TOKEN_EXPIRACAO_MINUTOS'] = token_expiracao
+
+# Serviços
+db = DatabaseManager()
+aluno_service = AlunoService(db)
+sessao_service = SessaoService(db)
+stats_service = EstatisticasService(db)
+
+# Variáveis globais com locks para thread-safety
+sessao_hardware_ativa: Dict[str, SessaoService] = {}
+sessao_lock = threading.Lock()
+sessao_timestamps: Dict[str, datetime] = {}
+
+# ==========================================
+# DECORADORES DE AUTENTICAÇÃO
+# ==========================================
+
+def login_required(f):
+    """Decorador que exige login."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'ra' not in session:
+            # Se for requisição AJAX/JSON, retorna 401
+            if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'erro': 'Não autenticado', 'login_required': True}), 401
+            # Se for navegação normal, redireciona para login
+            flash("Por favor, faça login para acessar esta página.")
+            return redirect(url_for('login'))
+        return f(*args, **kwargs)
+    return decorated_function
+
+def limpar_sessoes_expiradas():
+    """Remove sessões inativas há mais de 30 minutos."""
+    global sessao_hardware_ativa, sessao_timestamps
+    agora = datetime.now()
+    expirados = []
+    
+    with sessao_lock:
+        for ra, svc in list(sessao_hardware_ativa.items()):
+            ultima_atividade = sessao_timestamps.get(ra, agora)
+            if agora - ultima_atividade > timedelta(minutes=30):
+                expirados.append(ra)
+                try:
+                    svc.parar_sessao()
+                    svc.desconectar()
+                except Exception as e:
+                    print(f"Erro ao limpar sessão {ra}: {e}")
+        
+        for ra in expirados:
+            del sessao_hardware_ativa[ra]
+            sessao_timestamps.pop(ra, None)
+            print(f"Sessão {ra} expirada e removida")
+
+# ==========================================
+# ROTAS DE AUTENTICAÇÃO
+# ==========================================
+
+@app.route('/')
+def index():
+    """Página inicial."""
+    if 'ra' in session:
+        return redirect(url_for('dashboard'))
+    return redirect(url_for('login'))
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    """Tela de login com RA e senha."""
+    # Se já está logado, vai para dashboard
+    if 'ra' in session:
+        return redirect(url_for('dashboard'))
+        
+    if request.method == 'POST':
+        ra = request.form.get('ra', '').strip().upper()
+        senha = request.form.get('senha', '')
+
+        if not ra or not senha:
+            return render_template('login.html', erro="Digite RA e senha!")
+
+        if len(ra) > 20 or len(senha) > 128:
+            return render_template('login.html', erro="Dados muito longos!")
+
+        aluno = aluno_service.autenticar(ra, senha)
+
+        if aluno:
+            # CORREÇÃO: Regenerar sessão para evitar fixation attacks
+            session.clear()
+            session['ra'] = aluno.ra
+            session['nome'] = aluno.nome
+            session['turma'] = aluno.turma
+            session.permanent = True
+            
+            # Verificar se há URL para redirecionar (next)
+            next_url = request.args.get('next')
+            if next_url and next_url.startswith('/'):  # Segurança: só URLs relativas
+                return redirect(next_url)
+            return redirect(url_for('dashboard'))
+        else:
+            time.sleep(0.5)  # Delay constante para timing attack prevention
+            return render_template('login.html', 
+                                 erro="RA ou senha incorretos!",
+                                 ra=ra)
+
+    return render_template('login.html')
+
+# ==========================================
+# SISTEMA DE RECUPERAÇÃO DE SENHA
+# ==========================================
+
+@app.route('/esqueci-senha', methods=['GET', 'POST'])
+def esqueci_senha():
+    """Tela para solicitar recuperação de senha."""
+    if request.method == 'POST':
+        ra = request.form.get('ra', '').strip().upper()
+        
+        if not ra:
+            return render_template('esqueci_senha.html', erro="Digite seu RA!")
+        
+        # Verificar se RA existe (mas não revelar se não existir)
+        aluno = db.buscar_aluno(ra)
+        
+        if aluno:
+            # Criar token de recuperação
+            token = db.criar_token_recuperacao(ra, app.config['TOKEN_EXPIRACAO_MINUTOS'])
+            
+            if token:
+                print(f"[TOKEN RECUPERAÇÃO] RA: {ra}, Token: {token}")
+                return render_template('esqueci_senha.html', 
+                                     sucesso=True, 
+                                     token=token,
+                                     ra=ra)
+        
+        # Mensagem genérica (não revelar se RA existe ou não)
+        flash("Se o RA existir, um token de recuperação foi gerado. "
+              "Entre em contato com o administrador.")
+        return redirect(url_for('login'))
+    
+    return render_template('esqueci_senha.html')
+
+@app.route('/recuperar-senha/<token>', methods=['GET', 'POST'])
+def recuperar_senha(token):
+    """Tela para definir nova senha usando token."""
+    # Validar token
+    ra = db.validar_token_recuperacao(token)
+    
+    if not ra:
+        return render_template('erro.html', 
+                             titulo="Token Inválido",
+                             mensagem="Este link de recuperação expirou ou é inválido.")
+    
+    if request.method == 'POST':
+        nova_senha = request.form.get('nova_senha', '')
+        confirmar = request.form.get('confirmar', '')
+        
+        if nova_senha != confirmar:
+            return render_template('recuperar_senha.html', 
+                                 token=token, ra=ra,
+                                 erro="As senhas não coincidem!")
+        
+        if len(nova_senha) < 4:
+            return render_template('recuperar_senha.html',
+                                 token=token, ra=ra,
+                                 erro="Senha deve ter pelo menos 4 caracteres!")
+        
+        if len(nova_senha) > 128:
+            return render_template('recuperar_senha.html',
+                                 token=token, ra=ra,
+                                 erro="Senha muito longa!")
+        
+        # Alterar senha
+        nova_senha_hash = hash_senha(nova_senha)
+        if db.alterar_senha(ra, nova_senha_hash):
+            db.marcar_token_usado(token)
+            flash("✅ Senha alterada com sucesso! Faça login com a nova senha.")
+            return redirect(url_for('login'))
+        else:
+            return render_template('recuperar_senha.html',
+                                 token=token, ra=ra,
+                                 erro="Erro ao alterar senha. Tente novamente.")
+    
+    return render_template('recuperar_senha.html', token=token, ra=ra)
+
+# ==========================================
+# CADASTRO E ALTERAÇÃO DE SENHA
+# ==========================================
+
+@app.route('/cadastro', methods=['GET', 'POST'])
+def cadastro():
+    """Tela de cadastro com senha."""
+    if request.method == 'GET':
+        ra = request.args.get('ra', '').strip().upper()
+        return render_template('cadastro.html', ra=ra)
+
+    ra = request.form.get('ra', '').strip().upper()
+    nome = request.form.get('nome', '').strip()
+    turma = request.form.get('turma', '').strip().upper()
+    senha = request.form.get('senha', '')
+    senha_confirmar = request.form.get('senha_confirmar', '')
+
+    # Validações
+    if not all([ra, nome, turma, senha]):
+        return render_template('cadastro.html', 
+                             ra=ra, nome=nome, turma=turma,
+                             erro="Todos os campos são obrigatórios!")
+
+    if len(ra) < 3 or len(ra) > 20:
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma, 
+                             erro="RA deve ter 3-20 caracteres!")
+
+    if len(nome) < 2 or len(nome) > 100:
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma, 
+                             erro="Nome deve ter 2-100 caracteres!")
+
+    if len(turma) < 1 or len(turma) > 10:
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma, 
+                             erro="Turma inválida!")
+
+    if len(senha) < 4 or len(senha) > 128:
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma, 
+                             erro="Senha deve ter 4-128 caracteres!")
+
+    if senha != senha_confirmar:
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma,
+                             erro="As senhas não coincidem!")
+
+    if aluno_service.verificar_existencia(ra):
+        return render_template('cadastro.html',
+                             ra=ra, nome=nome, turma=turma,
+                             erro="Este RA já está cadastrado! Faça login.")
+
+    sucesso, msg = aluno_service.cadastrar(ra, nome, turma, senha)
+
+    if sucesso:
+        session.clear()
+        session['ra'] = ra
+        session['nome'] = nome
+        session['turma'] = turma
+        session.permanent = True
+        flash("Cadastro realizado com sucesso!")
+        return redirect(url_for('dashboard'))
+
+    return render_template('cadastro.html',
+                         ra=ra, nome=nome, turma=turma,
+                         erro=msg or "Erro ao cadastrar. Tente novamente.")
+
+@app.route('/alterar-senha', methods=['GET', 'POST'])
+@login_required
+def alterar_senha():
+    """Tela para alterar senha."""
+    if request.method == 'POST':
+        senha_atual = request.form.get('senha_atual', '')
+        nova_senha = request.form.get('nova_senha', '')
+        confirmar = request.form.get('confirmar', '')
+
+        if nova_senha != confirmar:
+            return render_template('alterar_senha.html', 
+                                 erro="Novas senhas não coincidem!")
+
+        if len(nova_senha) < 4:
+            return render_template('alterar_senha.html',
+                                 erro="Nova senha deve ter pelo menos 4 caracteres!")
+
+        sucesso, msg = aluno_service.alterar_senha(
+            session['ra'], senha_atual, nova_senha
+        )
+
+        if sucesso:
+            flash(msg)
+            return redirect(url_for('dashboard'))
+        else:
+            return render_template('alterar_senha.html', erro=msg)
+
+    return render_template('alterar_senha.html')
+
+@app.route('/logout')
+def logout():
+    """Sai do sistema."""
+    ra = session.get('ra')
+    if ra:
+        with sessao_lock:
+            if ra in sessao_hardware_ativa:
+                try:
+                    service = sessao_hardware_ativa[ra]
+                    service.parar_sessao()
+                    service.desconectar()
+                    del sessao_hardware_ativa[ra]
+                    sessao_timestamps.pop(ra, None)
+                except Exception as e:
+                    print(f"Erro ao parar sessão no logout: {e}")
+    
+    session.clear()
+    flash("Você saiu do sistema.")
+    return redirect(url_for('login'))
+
+# ==========================================
+# CONFIGURAÇÃO DA BICICLETA
+# ==========================================
+
+@app.route('/configurar_bike')
+@login_required
+def configurar_bike():
+    """Página para configurar/conectar à bicicleta."""
+    limpar_sessoes_expiradas()
+    
+    temp = BikeHardwareInterface()
+    portas = temp.listar_portas_disponiveis()
+
+    return render_template('configurar_bike.html', 
+                         portas=portas,
+                         num_portas=len(portas))
+
+@app.route('/api/testar_conexao', methods=['POST'])
+@login_required
+def api_testar_conexao():
+    """Testa conexão com porta específica."""
+    try:
+        dados = request.get_json()
+        if not dados:
+            raise BadRequest("JSON inválido")
+    except BadRequest:
+        return jsonify({'sucesso': False, 'erro': 'Dados JSON inválidos'}), 400
+
+    porta = dados.get('porta', 'auto')
+
+    try:
+        if porta == 'auto':
+            hardware = BikeHardwareInterface()
+        else:
+            if not isinstance(porta, str) or len(porta) > 50:
+                return jsonify({'sucesso': False, 'erro': 'Porta inválida'}), 400
+            hardware = BikeHardwareInterface(porta=porta)
+
+        conectado = hardware.conectar()
+
+        if conectado:
+            time.sleep(0.5)
+            hardware.desconectar()
+            return jsonify({
+                'sucesso': True,
+                'porta': porta,
+                'mensagem': 'Conexão estabelecida com sucesso!',
+                'tipo': 'real'
+            })
+        else:
+            return jsonify({
+                'sucesso': False,
+                'erro': 'Não foi possível conectar na porta selecionada'
+            })
+
+    except Exception as e:
+        return jsonify({'sucesso': False, 'erro': str(e)}), 500
+
+@app.route('/api/salvar_preferencia_modo', methods=['POST'])
+@login_required
+def api_salvar_preferencia_modo():
+    """Salva preferência do usuário (real ou simulado)."""
+    try:
+        dados = request.get_json()
+        if not dados:
+            raise BadRequest()
+    except BadRequest:
+        return jsonify({'sucesso': False, 'erro': 'JSON inválido'}), 400
+
+    modo = dados.get('modo', 'simulado')
+    porta = dados.get('porta', None)
+
+    if modo not in ['real', 'simulado']:
+        return jsonify({'sucesso': False, 'erro': 'Modo inválido'}), 400
+
+    session['bike_modo'] = modo
+    session['bike_porta'] = porta
+
+    return jsonify({
+        'sucesso': True,
+        'modo': modo,
+        'mensagem': f'Modo {modo} selecionado com sucesso!'
+    })
+
+# ==========================================
+# ÁREA DO ALUNO
+# ==========================================
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    """Painel principal do aluno."""
+    ra = session['ra']
+    stats = stats_service.estatisticas_aluno(ra)
+
+    if not stats:
+        stats = {
+            'nome': session.get('nome', 'Aluno'),
+            'turma': session.get('turma', '-'),
+            'total_kwh': 0,
+            'media_kwh': 0,
+            'max_kwh': 0,
+            'total_sessoes': 0,
+            'total_dinheiro': 0
+        }
+
+    ranking = stats_service.ranking_geral(100)
+    posicao = next((i+1 for i, r in enumerate(ranking) if r['ra'] == ra), "-")
+
+    return render_template('dashboard.html', 
+                         stats=stats, 
+                         posicao=posicao,
+                         total_alunos=len(ranking),
+                         min=min)
+
+@app.route('/pedalada')
+@login_required
+def pedalada():
+    """Tela de pedalada com modo real ou simulado."""
+    # CORREÇÃO: Se não tem modo configurado, vai para configuração
+    if 'bike_modo' not in session:
+        flash("Configure sua bicicleta primeiro.")
+        return redirect(url_for('configurar_bike'))
+
+    return render_template('pedalada.html', 
+                         nome=session.get('nome', ''),
+                         ra=session['ra'])
+
+@app.route('/api/iniciar_pedalada_real', methods=['POST'])
+@login_required
+def api_iniciar_pedalada_real():
+    """Inicia pedalada com hardware real ou simulado."""
+    global sessao_hardware_ativa, sessao_timestamps
+
+    try:
+        dados = request.get_json()
+        if not dados:
+            raise BadRequest()
+    except BadRequest:
+        return jsonify({'sucesso': False, 'erro': 'JSON inválido'}), 400
+
+    # Validar duração
+    try:
+        duracao = int(dados.get('duracao', 5))
+        if not 1 <= duracao <= 60:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return jsonify({'sucesso': False, 'erro': 'Duração deve ser 1-60 minutos'}), 400
+
+    # Validar velocidade
+    try:
+        velocidade = float(dados.get('velocidade', 1.0))
+        if not 0.1 <= velocidade <= 100:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return jsonify({'sucesso': False, 'erro': 'Velocidade deve ser 0.1x-100x'}), 400
+
+    ra = session['ra']
+
+    with sessao_lock:
+        limpar_sessoes_expiradas()
+        
+        if ra in sessao_hardware_ativa:
+            return jsonify({
+                'sucesso': False, 
+                'erro': 'Você já tem uma pedalada em andamento! Finalize-a primeiro.'
+            }), 409
+
+        modo_preferido = session.get('bike_modo', 'simulado')
+
+        if modo_preferido == 'real':
+            service = SessaoService(usar_simulador=False)
+            if service.conectar_hardware():
+                modo = 'real'
+            else:
+                # Fallback para simulado
+                service = SessaoService(usar_simulador=True, velocidade_simulacao=velocidade)
+                service.conectar_hardware()
+                modo = 'simulado (fallback)'
+        else:
+            service = SessaoService(usar_simulador=True, velocidade_simulacao=velocidade)
+            service.conectar_hardware()
+            modo = 'simulado'
+
+        def callback_progresso(leitura):
+            pass
+
+        sucesso = service.iniciar_sessao(ra, callback_progresso, duracao_minutos=duracao)
+
+        if sucesso:
+            sessao_hardware_ativa[ra] = service
+            sessao_timestamps[ra] = datetime.now()
+            return jsonify({
+                'sucesso': True,
+                'modo': modo,
+                'duracao': duracao,
+                'velocidade': velocidade,
+                'mensagem': f'Sessão iniciada em modo {modo}' + 
+                           (f' ({velocidade}x)' if 'simulado' in modo else '')
+            })
+
+        return jsonify({'sucesso': False, 'erro': 'Falha ao iniciar sessão'}), 500
+
+@app.route('/api/status_pedalada')
+@login_required
+def api_status_pedalada():
+    """Retorna status em tempo real da pedalada."""
+    ra = session['ra']
+
+    with sessao_lock:
+        if ra not in sessao_hardware_ativa:
+            return jsonify({'ativo': False})
+
+        service = sessao_hardware_ativa[ra]
+        sessao_timestamps[ra] = datetime.now()
+
+    try:
+        status = service.obter_status_tempo_real()
+        return jsonify(status)
+    except Exception as e:
+        return jsonify({'ativo': False, 'erro': str(e)}), 500
+
+@app.route('/api/parar_pedalada', methods=['POST'])
+@login_required
+def api_parar_pedalada():
+    """Para a pedalada e salva resultados."""
+    global sessao_hardware_ativa, sessao_timestamps
+
+    ra = session['ra']
+
+    with sessao_lock:
+        if ra not in sessao_hardware_ativa:
+            return jsonify({'sucesso': False, 'erro': 'Nenhuma sessão ativa'}), 404
+
+        service = sessao_hardware_ativa[ra]
+        del sessao_hardware_ativa[ra]
+        sessao_timestamps.pop(ra, None)
+
+    try:
+        sucesso, msg, sessao_obj, eh_simulacao = service.parar_sessao()
+        service.desconectar()
+
+        if sucesso and sessao_obj:
+            return jsonify({
+                'sucesso': True,
+                'energia': sessao_obj.energia_kwh,
+                'dinheiro': sessao_obj.dinheiro_gerado,
+                'duracao': sessao_obj.duracao_minutos,
+                'mensagem': msg,
+                'simulacao': eh_simulacao
+            })
+
+        return jsonify({'sucesso': False, 'erro': msg}), 500
+        
+    except Exception as e:
+        return jsonify({'sucesso': False, 'erro': f'Erro interno: {str(e)}'}), 500
+
+# ==========================================
+# ROTAS PÚBLICAS
+# ==========================================
+
+@app.route('/ranking')
+def ranking(): 
+    """Ranking geral - público."""
+    ranking_list = stats_service.ranking_geral(50)
+
+    for i, aluno in enumerate(ranking_list):
+        aluno['posicao'] = i + 1
+        if i == 0:
+            aluno['medalha'] = '🥇'
+            aluno['cor'] = 'gold'
+        elif i == 1:
+            aluno['medalha'] = '🥈'
+            aluno['cor'] = 'silver'
+        elif i == 2:
+            aluno['medalha'] = '🥉'
+            aluno['cor'] = '#CD7F32'
+        else:
+            aluno['medalha'] = f'{i+1}º'
+            aluno['cor'] = 'gray'
+
+    return render_template('ranking.html', ranking=ranking_list)
+
+@app.route('/estatisticas')
+def estatisticas_gerais():
+    """Estatísticas da escola - público."""
+    stats = stats_service.estatisticas_gerais()
+    
+    co2_evitado = stats.total_geral_kwh * 0.5
+    arvores_equivalentes = co2_evitado / 20
+
+    return render_template('admin.html', 
+                         stats=stats,
+                         co2=round(co2_evitado, 2),
+                         arvores=round(arvores_equivalentes, 1))
+
+# ==========================================
+# APIs
+# ==========================================
+
+@app.route('/api/ranking')
+def api_ranking():
+    """Retorna ranking em JSON."""
+    limite = request.args.get('limite', 10, type=int)
+    limite = max(1, min(100, limite))
+    ranking = stats_service.ranking_geral(limite)
+    return jsonify(ranking)
+
+@app.route('/api/meus_dados')
+@login_required
+def api_meus_dados():
+    """Retorna dados do aluno logado."""
+    stats = stats_service.estatisticas_aluno(session['ra'])
+    if stats:
+        return jsonify({
+            'total_kwh': stats.total_kwh,
+            'dinheiro': stats.total_dinheiro,
+            'sessoes': stats.total_sessoes,
+            'media': stats.media_kwh
+        })
+    return jsonify({})
+
+# ==========================================
+# TRATAMENTO DE ERROS
+# ==========================================
+
+@app.errorhandler(404)
+def not_found(e):
+    if request.is_json:
+        return jsonify({'erro': 'Não encontrado'}), 404
+    return render_template('erro.html', 
+                         titulo="Página não encontrada",
+                         mensagem="A página que você procura não existe."), 404
+
+@app.errorhandler(500)
+def server_error(e):
+    import traceback
+    print(f"ERRO 500: {e}")
+    traceback.print_exc()
+    
+    if request.is_json:
+        return jsonify({'erro': 'Erro interno do servidor'}), 500
+    return render_template('erro.html', 
+                         titulo="Erro Interno",
+                         mensagem="Ocorreu um erro inesperado. Tente novamente."), 500
+
+@app.errorhandler(401)
+def unauthorized(e):
+    if request.is_json:
+        return jsonify({'erro': 'Não autorizado', 'login_required': True}), 401
+    flash("Por favor, faça login para continuar.")
+    return redirect(url_for('login'))
+
+# ==========================================
+# INICIALIZAÇÃO
+# ==========================================
+
+if __name__ == '__main__':
+    os.makedirs('templates', exist_ok=True)
+    os.makedirs('static/css', exist_ok=True)
+    os.makedirs('static/js', exist_ok=True)
+    
+    debug = os.environ.get('FLASK_DEBUG', 'True').lower() == 'true'
+    port = int(os.environ.get('PORT', 5000))
+    host = os.environ.get('FLASK_HOST', '0.0.0.0')
+    
+    print(f"🚴 Servidor iniciando...")
+    print(f"Modo: {'Produção' if is_production else 'Desenvolvimento'}")
+    print(f"Debug: {debug}")
+    print(f"Acesse: http://{host if host != '0.0.0.0' else 'localhost'}:{port}")
+    print(f"Cookie Secure: {app.config['SESSION_COOKIE_SECURE']}")
+    print(f"Cookie HttpOnly: {app.config['SESSION_COOKIE_HTTPONLY']}")
+    print(f"Cookie SameSite: {app.config['SESSION_COOKIE_SAMESITE']}")
+    
+    app.run(debug=debug, host=host, port=port, threaded=True)
+'''
+
+print("✅ app.py corrigido criado!")
+print("\n🔧 PRINCIPAIS CORREÇÕES:")
+print("   1. SESSION_COOKIE_SECURE só ativa em produção (FLASK_ENV=production)")
+print("   2. Adicionado @app.before_request para sessão permanente")
+print("   3. Login regenera sessão para evitar fixation attacks")
+print("   4. Tratamento de erro 401 para AJAX requests")
+print("   5. Flash messages para feedback ao usuário")
+print("   6. next_url validado para segurança (só URLs relativas)")

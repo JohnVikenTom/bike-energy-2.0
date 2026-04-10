@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block title %}Meu Painel{% endblock %}
+
+{% block content %}
+{% if session.get('bike_modo') == 'simulado' %}
+<div class="alerta-modo-teste">
+    🧪 <strong>Você está em modo Teste/Simulação</strong><br>
+    Pedaladas de teste não geram Eco-Coins. 
+    <a href="{{ url_for('configurar_bike') }}">Conectar bicicleta real →</a>
+</div>
+{% endif %}
+<div class="dashboard">
+    <!-- Cabeçalho com saudação -->
+    <div class="welcome-header">
+        <h1>Olá, {{ stats.nome.split()[0] }}! 👋</h1>
+        <span class="turma-badge">{{ stats.turma }}</span>
+    </div>
+
+    <!-- Card de posição no ranking -->
+    <div class="posicao-card">
+        <div class="posicao-label">Sua posição no ranking</div>
+        <div class="posicao-numero {% if posicao != '-' and posicao <= 3 %}destaque{% endif %}">
+            {% if posicao == 1 %}🥇{% elif posicao == 2 %}🥈{% elif posicao == 3 %}🥉{% endif %}
+            {{ posicao }}
+        </div>
+        {% if total_alunos > 0 %}
+        <small>de {{ total_alunos }} alunos</small>
+        {% endif %}
+    </div>
+
+    <!-- Cards de estatísticas visuais -->
+    <div class="stats-grid">
+        <div class="stat-card energy">
+            <div class="stat-icon">⚡</div>
+            <div class="stat-value" id="total-kwh">{{ "%.4f"|format(stats.total_kwh) }}</div>
+            <div class="stat-label">kWh gerados</div>
+            <div class="stat-bar">
+                <div class="stat-fill" style="width: {{ min(stats.total_kwh * 100, 100) }}%"></div>
+            </div>
+        </div>
+        
+        <div class="stat-card money">
+            <div class="stat-icon">💰</div>
+            <div class="stat-value" id="total-dinheiro">R$ {{ "%.2f"|format(stats.total_dinheiro) }}</div>
+            <div class="stat-label">Eco-Coins ganhos</div>
+        </div>
+        
+        <div class="stat-card sessions">
+            <div class="stat-icon">🚴</div>
+            <div class="stat-value" id="total-sessoes">{{ stats.total_sessoes }}</div>
+            <div class="stat-label">Pedaladas</div>
+        </div>
+        
+        <div class="stat-card record">
+            <div class="stat-icon">🏆</div>
+            <div class="stat-value" id="max-kwh">{{ "%.4f"|format(stats.max_kwh) }}</div>
+            <div class="stat-label">Seu recorde (kWh)</div>
+        </div>
+    </div>
+
+    <!-- Botão principal de ação -->
+    <div class="action-area">
+        <a href="{{ url_for('pedalada') }}" class="btn-pedalar">
+            <span class="pulse-ring"></span>
+            <span class="btn-content">
+                <span class="icon">🚴‍♂️</span>
+                <span class="text">Iniciar Pedalada Agora!</span>
+                <span class="subtext">Ganhe Eco-Coins</span>
+            </span>
+        </a>
+    </div>
+
+    <!-- Dica do dia -->
+    <div class="dica-box">
+        <span class="dica-icon">💡</span>
+        <p id="dica-texto">Você sabia? 1 kWh energia uma lâmpada LED por 100 horas!</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Atualiza dados em tempo real a cada 10 segundos
+setInterval(async () => {
+    const response = await fetch('/api/meus_dados');
+    const data = await response.json();
+    
+    if (data.total_kwh !== undefined) {
+        document.getElementById('total-kwh').textContent = data.total_kwh.toFixed(4);
+        document.getElementById('total-dinheiro').textContent = 'R$ ' + data.total_dinheiro.toFixed(2);
+        document.getElementById('total-sessoes').textContent = data.sessoes;
+    }
+}, 10000);
+
+// Dicas rotativas
+const dicas = [
+    "Você sabia? 1 kWh energia uma lâmpada LED por 100 horas!",
+    "Pedalar 30 minutos queima ~300 calorias!",
+    "Energia limpa não emite CO2 e ajuda o planeta!",
+    "Seu esforço hoje é energia amanhã!",
+    "O recorde mundial é 0.5 kWh em 1 hora de pedalada!"
+];
+let dicaAtual = 0;
+setInterval(() => {
+    dicaAtual = (dicaAtual + 1) % dicas.length;
+    document.getElementById('dica-texto').style.opacity = 0;
+    setTimeout(() => {
+        document.getElementById('dica-texto').textContent = dicas[dicaAtual];
+        document.getElementById('dica-texto').style.opacity = 1;
+    }, 300);
+}, 8000);
+</script>
+{% endblock %}

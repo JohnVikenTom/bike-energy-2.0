@@ -1,0 +1,378 @@
+
+# Template configurar_bike.html atualizado para CH340
+
+configurar_bike_html = '''
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Configurar Bicicleta - Sistema de Energia</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+    <style>
+        .porta-card {
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 15px;
+            margin: 10px 0;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .porta-card:hover {
+            border-color: #667eea;
+            background: #f7fafc;
+        }
+        .porta-card.selected {
+            border-color: #48bb78;
+            background: #f0fff4;
+        }
+        .porta-card.ch340 {
+            border-left: 4px solid #ed8936;
+        }
+        .porta-icon {
+            font-size: 32px;
+        }
+        .porta-info {
+            flex: 1;
+        }
+        .porta-nome {
+            font-weight: 700;
+            color: #2d3748;
+        }
+        .porta-desc {
+            font-size: 12px;
+            color: #718096;
+        }
+        .ch340-badge {
+            background: #ed8936;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        .status-teste {
+            margin-top: 15px;
+            padding: 15px;
+            border-radius: 12px;
+            display: none;
+        }
+        .status-teste.sucesso {
+            background: #c6f6d5;
+            color: #22543d;
+            display: block;
+        }
+        .status-teste.erro {
+            background: #fed7d7;
+            color: #742a2a;
+            display: block;
+        }
+        .status-teste.testando {
+            background: #fef3c7;
+            color: #744210;
+            display: block;
+        }
+        .btn-testar {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            margin-top: 10px;
+        }
+        .btn-testar:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .loading-spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 10px;
+            vertical-align: middle;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .info-ch340 {
+            background: #fffaf0;
+            border-left: 4px solid #ed8936;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+        .info-ch340 h4 {
+            margin: 0 0 10px 0;
+            color: #c05621;
+        }
+        .info-ch340 ul {
+            margin: 0;
+            padding-left: 20px;
+        }
+        .info-ch340 li {
+            margin: 5px 0;
+            color: #744210;
+        }
+        .config-avancada {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f7fafc;
+            border-radius: 12px;
+        }
+        .config-avancada h4 {
+            margin: 0 0 15px 0;
+            color: #4a5568;
+        }
+        .config-row {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 10px;
+        }
+        .config-row label {
+            flex: 1;
+        }
+        .config-row input, .config-row select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body>
+    {% include 'header.html' %}
+    
+    <div class="container with-header">
+        <div class="login-container">
+            <div class="logo-animada">
+                <div class="bike-icon">🔌</div>
+            </div>
+            <h1 class="app-title">Configurar Bicicleta</h1>
+            <p class="app-subtitle">Escolha como conectar ao sistema</p>
+            
+            {% if tem_ch340 %}
+            <div class="info-ch340">
+                <h4>🔧 CH340 Detectado!</h4>
+                <ul>
+                    <li>Baud rate padrão: {{ baud_rate }} bps</li>
+                    <li>Certifique-se de que os drivers CH340 estão instalados</li>
+                    <li>Se houver problemas, tente reconectar o cabo USB</li>
+                </ul>
+            </div>
+            {% endif %}
+            
+            <div class="login-form">
+                <h3 style="margin-bottom: 20px;">📟 Portas Disponíveis</h3>
+                
+                {% if num_portas == 0 %}
+                <div class="erro-box">
+                    <span class="erro-icon">⚠️</span>
+                    <div>
+                        <strong>Nenhuma porta serial encontrada!</strong><br>
+                        Verifique se o Arduino/CH340 está conectado.
+                    </div>
+                </div>
+                {% else %}
+                <div id="portas-lista">
+                    <div class="porta-card selected" data-porta="auto" onclick="selecionarPorta(this)">
+                        <div class="porta-icon">🔍</div>
+                        <div class="porta-info">
+                            <div class="porta-nome">Detecção Automática</div>
+                            <div class="porta-desc">Sistema tentará encontrar o CH340 automaticamente</div>
+                        </div>
+                    </div>
+                    
+                    {% for porta in portas %}
+                    <div class="porta-card {% if porta.is_ch340 %}ch340{% endif %}" 
+                         data-porta="{{ porta.device }}"
+                         data-vidpid="{{ porta.vid_pid }}"
+                         onclick="selecionarPorta(this)">
+                        <div class="porta-icon">
+                            {% if porta.is_ch340 %}🔧{% else %}🔌{% endif %}
+                        </div>
+                        <div class="porta-info">
+                            <div class="porta-nome">
+                                {{ porta.device }}
+                                {% if porta.is_ch340 %}
+                                <span class="ch340-badge">CH340</span>
+                                {% endif %}
+                            </div>
+                            <div class="porta-desc">{{ porta.description }} ({{ porta.vid_pid }})</div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                
+                <div class="config-avancada">
+                    <h4>⚙️ Configurações Avançadas</h4>
+                    <div class="config-row">
+                        <label>
+                            Baud Rate:
+                            <select id="baud-rate">
+                                <option value="115200" selected>115200 (Padrão CH340)</option>
+                                <option value="9600">9600 (Legado)</option>
+                                <option value="57600">57600</option>
+                                <option value="230400">230400 (Rápido)</option>
+                            </select>
+                        </label>
+                        <label>
+                            Timeout (s):
+                            <input type="number" id="timeout" value="10" min="5" max="30">
+                        </label>
+                    </div>
+                </div>
+                
+                <button class="btn-testar" id="btn-testar" onclick="testarConexao()">
+                    🧪 Testar Conexão
+                </button>
+                
+                <div id="status-teste" class="status-teste"></div>
+                
+                <div style="margin-top: 20px; display: flex; gap: 10px;">
+                    <button class="btn btn-primary" onclick="salvarModo('real')" id="btn-real" disabled>
+                        ✅ Usar Hardware Real
+                    </button>
+                    <button class="btn btn-secondary" onclick="salvarModo('simulado')">
+                        💻 Usar Simulação
+                    </button>
+                </div>
+                {% endif %}
+            </div>
+            
+            <div class="links-extras">
+                <a href="{{ url_for('dashboard') }}">← Voltar ao Dashboard</a>
+            </div>
+        </div>
+    </div>
+    
+    {% include 'bottom_nav.html' %}
+    
+    <script>
+        let portaSelecionada = 'auto';
+        let conexaoTestada = false;
+        let conexaoSucesso = false;
+        
+        function selecionarPorta(elemento) {
+            document.querySelectorAll('.porta-card').forEach(c => c.classList.remove('selected'));
+            elemento.classList.add('selected');
+            portaSelecionada = elemento.dataset.porta;
+            conexaoTestada = false;
+            conexaoSucesso = false;
+            document.getElementById('btn-real').disabled = true;
+            atualizarStatus('');
+        }
+        
+        function atualizarStatus(mensagem, tipo = '') {
+            const statusDiv = document.getElementById('status-teste');
+            statusDiv.className = 'status-teste' + (tipo ? ' ' + tipo : '');
+            statusDiv.innerHTML = mensagem;
+        }
+        
+        async function testarConexao() {
+            const btn = document.getElementById('btn-testar');
+            const baudRate = document.getElementById('baud-rate').value;
+            
+            btn.disabled = true;
+            atualizarStatus('<span class="loading-spinner"></span>Testando conexão com CH340...', 'testando');
+            
+            try {
+                const response = await fetch('/api/testar_conexao', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        porta: portaSelecionada,
+                        baud_rate: parseInt(baudRate)
+                    })
+                });
+                
+                const data = await response.json();
+                conexaoTestada = true;
+                
+                if (data.sucesso) {
+                    conexaoSucesso = true;
+                    let msg = `<strong>✅ Conexão estabelecida!</strong><br>`;
+                    msg += `Porta: ${data.porta}<br>`;
+                    msg += `Baud rate: ${data.baud_rate} bps<br>`;
+                    msg += `Status: ${data.status === 'comunicacao_ok' ? '✓ Respondendo' : '⚠ Conectado (sem teste)'}`;
+                    atualizarStatus(msg, 'sucesso');
+                    document.getElementById('btn-real').disabled = false;
+                } else {
+                    conexaoSucesso = false;
+                    let msg = `<strong>❌ Falha na conexão</strong><br>`;
+                    msg += `${data.erro || 'Erro desconhecido'}<br><br>`;
+                    msg += `<small>Dicas:<br>`;
+                    msg += `• Verifique se o cabo USB está conectado<br>`;
+                    msg += `• Instale os drivers CH340: <a href="https://www.wch.cn/downloads/CH341SER_ZIP.html" target="_blank">Download oficial</a><br>`;
+                    msg += `• Tente outra porta USB<br>`;
+                    msg += `• Reinicie o Arduino</small>`;
+                    atualizarStatus(msg, 'erro');
+                }
+            } catch (error) {
+                atualizarStatus(`<strong>❌ Erro de rede:</strong> ${error.message}`, 'erro');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+        
+        async function salvarModo(modo) {
+            if (modo === 'real' && (!conexaoTestada || !conexaoSucesso)) {
+                alert('Teste a conexão primeiro antes de usar o hardware real!');
+                return;
+            }
+            
+            const baudRate = document.getElementById('baud-rate').value;
+            const timeout = document.getElementById('timeout').value;
+            
+            try {
+                const response = await fetch('/api/salvar_preferencia_modo', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        modo: modo,
+                        porta: modo === 'real' ? portaSelecionada : null,
+                        baud_rate: parseInt(baudRate),
+                        timeout: parseInt(timeout)
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.sucesso) {
+                    alert(data.mensagem);
+                    window.location.href = '{{ url_for("pedalada") }}';
+                } else {
+                    alert('Erro: ' + (data.erro || 'Erro desconhecido'));
+                }
+            } catch (error) {
+                alert('Erro de rede: ' + error.message);
+            }
+        }
+        
+        // Auto-teste se CH340 detectado
+        {% if tem_ch340 %}
+        window.addEventListener('load', () => {
+            // Seleciona primeiro CH340 encontrado
+            const primeiroCh340 = document.querySelector('.porta-card.ch340');
+            if (primeiroCh340) {
+                selecionarPorta(primeiroCh340);
+            }
+        });
+        {% endif %}
+    </script>
+</body>
+</html>
+'''
+
+print("✅ configurar_bike.html criado!")
+print(f"Tamanho: {len(configurar_bike_html)} caracteres")

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Escola de Energia{% endblock %} ⚡🚴</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    <!-- MENU SUPERIOR (Header) -->
+    {% if session.get('ra') %}
+    <header class="top-header">
+        <div class="header-content">
+            <div class="logo-small">
+                <span class="bike">🚴</span>
+                <span class="text">Pedala Energy</span>
+            </div>
+            
+            <!-- Menu hamburguer para mobile -->
+            <button class="menu-toggle" onclick="toggleMenu()">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+            
+            <!-- Menu de navegação principal -->
+            <nav class="main-nav" id="mainNav">
+                <a href="{{ url_for('dashboard') }}" class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}">
+                    <span class="icon">🏠</span>
+                    <span>Início</span>
+                </a>
+                <a href="{{ url_for('pedalada') }}" class="nav-link nav-destaque {% if request.endpoint == 'pedalada' %}active{% endif %}">
+                    <span class="icon">⚡</span>
+                    <span>Pedalar</span>
+                </a>
+                <a href="{{ url_for('ranking') }}" class="nav-link {% if request.endpoint == 'ranking' %}active{% endif %}">
+                    <span class="icon">🏆</span>
+                    <span>Ranking</span>
+                </a>
+                <a href="{{ url_for('estatisticas_gerais') }}" class="nav-link {% if request.endpoint == 'estatisticas_gerais' %}active{% endif %}">
+                    <span class="icon">📊</span>
+                    <span>Escola</span>
+                </a>
+                
+                <!-- Menu do usuário (dropdown) -->
+                <div class="user-menu">
+                    <button class="user-btn" onclick="toggleUserMenu()">
+                        <span class="avatar">{{ session.nome[0] if session.nome else '?' }}</span>
+                        <span class="name">{{ session.nome.split()[0] if session.nome else 'Eu' }}</span>
+                        <span class="arrow">▼</span>
+                    </button>
+                    <div class="dropdown-menu" id="userDropdown">
+                        <div class="dropdown-header">
+                            <strong>{{ session.nome }}</strong>
+                            <small>RA: {{ session.ra }}</small>
+                            <small>Turma: {{ session.turma }}</small>
+                        </div>
+                        <hr>
+                        <a href="{{ url_for('alterar_senha') }}" class="dropdown-item">
+                            <span>🔐</span> Alterar Senha
+                        </a>
+                        <a href="{{ url_for('logout') }}" class="dropdown-item text-danger">
+                            <span>🚪</span> Sair
+                        </a>
+                    </div>
+                </div>
+            </nav>
+        </div>
+    </header>
+    {% endif %}
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="container {% if session.get('ra') %}with-header{% endif %}">
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="alert alert-success">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- MENU INFERIOR (Mobile apenas) -->
+    {% if session.get('ra') %}
+    <nav class="bottom-nav mobile-only">
+        <a href="{{ url_for('dashboard') }}" class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}">
+            <span class="icon">🏠</span>
+            <span class="label">Início</span>
+        </a>
+        <a href="{{ url_for('pedalada') }}" class="nav-item nav-destaque {% if request.endpoint == 'pedalada' %}active{% endif %}">
+            <span class="icon">⚡</span>
+            <span class="label">Pedalar</span>
+        </a>
+        <a href="{{ url_for('ranking') }}" class="nav-item {% if request.endpoint == 'ranking' %}active{% endif %}">
+            <span class="icon">🏆</span>
+            <span class="label">Ranking</span>
+        </a>
+        <a href="{{ url_for('estatisticas_gerais') }}" class="nav-item {% if request.endpoint == 'estatisticas_gerais' %}active{% endif %}">
+            <span class="icon">📊</span>
+            <span class="label">Escola</span>
+        </a>
+        <button class="nav-item" onclick="toggleMobileMenu()">
+            <span class="icon">☰</span>
+            <span class="label">Mais</span>
+        </button>
+    </nav>
+    
+    <!-- Menu mobile expandido -->
+    <div class="mobile-menu" id="mobileMenu">
+        <div class="mobile-menu-header">
+            <span class="avatar-large">{{ session.nome[0] if session.nome else '?' }}</span>
+            <div>
+                <strong>{{ session.nome }}</strong>
+                <small>{{ session.turma }}</small>
+            </div>
+        </div>
+        <a href="{{ url_for('alterar_senha') }}" class="mobile-menu-item">
+            <span>🔐</span> Alterar Senha
+        </a>
+        <a href="{{ url_for('logout') }}" class="mobile-menu-item text-danger">
+            <span>🚪</span> Sair
+        </a>
+        <button class="btn-close" onclick="toggleMobileMenu()">✕ Fechar</button>
+    </div>
+    {% endif %}
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

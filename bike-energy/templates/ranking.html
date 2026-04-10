@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Ranking{% endblock %}
+
+{% block content %}
+<div class="ranking-container">
+    <h1>🏆 Ranking de Campeões</h1>
+    <p class="subtitle">Os alunos que mais geraram energia limpa!</p>
+    
+    <div class="podium" id="podium">
+        {% if ranking|length >= 2 %}
+        <div class="podium-item silver">
+            <div class="avatar">🥈</div>
+            <div class="name">{{ ranking[1].nome.split()[0] }}</div>
+            <div class="turma">{{ ranking[1].turma }}</div>
+            <div class="energy">{{ "%.4f"|format(ranking[1].total_kwh) }} kWh</div>
+        </div>
+        {% endif %}
+        
+        {% if ranking|length >= 1 %}
+        <div class="podium-item gold">
+            <div class="crown">👑</div>
+            <div class="avatar">🥇</div>
+            <div class="name">{{ ranking[0].nome.split()[0] }}</div>
+            <div class="turma">{{ ranking[0].turma }}</div>
+            <div class="energy">{{ "%.4f"|format(ranking[0].total_kwh) }} kWh</div>
+            <div class="coins">💰 R$ {{ "%.2f"|format(ranking[0].total_dinheiro) }}</div>
+        </div>
+        {% endif %}
+        
+        {% if ranking|length >= 3 %}
+        <div class="podium-item bronze">
+            <div class="avatar">🥉</div>
+            <div class="name">{{ ranking[2].nome.split()[0] }}</div>
+            <div class="turma">{{ ranking[2].turma }}</div>
+            <div class="energy">{{ "%.4f"|format(ranking[2].total_kwh) }} kWh</div>
+        </div>
+        {% endif %}
+    </div>
+    
+    <div class="ranking-list">
+        {% for aluno in ranking[3:] %}
+        <div class="ranking-item {% if session.get('ra') == aluno.ra %}meu-ranking{% endif %}">
+            <div class="posicao">{{ aluno.posicao }}º</div>
+            <div class="info">
+                <div class="nome">{{ aluno.nome }}</div>
+                <div class="turma">{{ aluno.turma }}</div>
+            </div>
+            <div class="stats">
+                <div class="energy">{{ "%.4f"|format(aluno.total_kwh) }} kWh</div>
+                <div class="sessoes">{{ aluno.total_sessoes }} pedaladas</div>
+            </div>
+            <div class="coins">R$ {{ "%.2f"|format(aluno.total_dinheiro) }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    
+    {% if not ranking %}
+    <div class="empty-state">
+        <div class="icon">🚴‍♂️</div>
+        <p>Ninguém pedalou ainda! Seja o primeiro!</p>
+        <a href="{{ url_for('pedalada') }}" class="btn btn-primary">Começar Agora</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

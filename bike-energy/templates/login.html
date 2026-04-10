@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Entrar{% endblock %}
+
+{% block content %}
+<div class="login-container">
+    <div class="logo-animada">
+        <div class="bike-icon">🚴‍♂️</div>
+        <div class="lightning">⚡</div>
+    </div>
+
+    <h1 class="app-title">Pedala Energy</h1>
+    <p class="app-subtitle">Transforme seu esforço em energia!</p>
+
+    {% if erro %}
+    <div class="erro-box">
+        <span class="erro-icon">😅</span>
+        {{ erro }}
+    </div>
+    {% endif %}
+
+    <form method="POST" class="login-form">
+        <div class="input-group">
+            <label>RA (Registro Acadêmico)</label>
+            <input type="text" 
+                   name="ra" 
+                   placeholder="Digite seu RA" 
+                   required
+                   autofocus
+                   maxlength="20"
+                   style="text-transform: uppercase;"
+                   value="{{ ra if ra else '' }}">
+        </div>
+
+        <div class="input-group">
+            <label>Senha</label>
+            <div class="password-wrapper">
+                <input type="password" 
+                       name="senha" 
+                       id="senha"
+                       placeholder="Digite sua senha" 
+                       required
+                       minlength="4">
+                <button type="button" class="toggle-password" onclick="toggleSenha()">
+                    👁️
+                </button>
+            </div>
+            <small>Mínimo 4 caracteres</small>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-pulse">
+            <span>Entrar</span>
+            <span class="arrow">→</span>
+        </button>
+    </form>
+
+    <div class="links-extras">
+        <p>Não tem conta? <a href="{{ url_for('cadastro') }}">Cadastre-se aqui</a></p>
+        <!-- NOVO: Link para recuperação de senha -->
+        <p style="margin-top: 10px;">
+            <a href="{{ url_for('esqueci_senha') }}" style="color: #667eea; font-size: 14px;">
+                🔐 Esqueci minha senha
+            </a>
+        </p>
+    </div>
+</div>
+
+<script>
+function toggleSenha() {
+    const input = document.getElementById('senha');
+    input.type = input.type === 'password' ? 'text' : 'password';
+}
+</script>
+{% endblock %}

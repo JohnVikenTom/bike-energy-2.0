@@ -1,0 +1,576 @@
+
+# Template pedalada.html atualizado com status CH340 em tempo real
+
+pedalada_html = '''
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pedalada - Sistema de Energia</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+    <style>
+        .pedalada-container {
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .status-ch340 {
+            background: #f7fafc;
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 15px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .status-ch340.conectado {
+            border-color: #48bb78;
+            background: #f0fff4;
+        }
+        .status-ch340.desconectado {
+            border-color: #f56565;
+            background: #fff5f5;
+        }
+        .status-icon {
+            font-size: 24px;
+        }
+        .status-info {
+            flex: 1;
+        }
+        .status-titulo {
+            font-weight: 700;
+            font-size: 14px;
+        }
+        .status-detalhe {
+            font-size: 12px;
+            color: #718096;
+            margin-top: 3px;
+        }
+        .status-stats {
+            display: flex;
+            gap: 15px;
+            font-size: 11px;
+            margin-top: 8px;
+        }
+        .stat-item {
+            background: rgba(255,255,255,0.7);
+            padding: 3px 8px;
+            border-radius: 10px;
+        }
+        .duracao-options {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin: 30px 0;
+            flex-wrap: wrap;
+        }
+        .duracao-btn {
+            background: white;
+            border: 3px solid #e2e8f0;
+            border-radius: 16px;
+            padding: 20px;
+            min-width: 90px;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .duracao-btn:hover, .duracao-btn.selected {
+            border-color: #48bb78;
+            background: #f0fff4;
+            transform: scale(1.05);
+        }
+        .duracao-btn .time {
+            font-size: 32px;
+            font-weight: 800;
+            color: #48bb78;
+        }
+        .duracao-btn .unit {
+            font-size: 12px;
+            color: #718096;
+            text-transform: uppercase;
+            font-weight: 700;
+        }
+        .bike-animation {
+            font-size: 100px;
+            text-align: center;
+            margin: 20px 0;
+            animation: bike-move 2s ease-in-out infinite;
+            display: none;
+        }
+        .bike-animation.ativo {
+            display: inline-block;
+        }
+        @keyframes bike-move {
+            0%, 100% { transform: translateY(0) rotate(-5deg); }
+            50% { transform: translateY(-10px) rotate(5deg); }
+        }
+        .timer-display {
+            text-align: center;
+            font-size: 48px;
+            font-weight: 800;
+            color: #667eea;
+            font-family: monospace;
+            margin: 20px 0;
+        }
+        .energy-display {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-radius: 20px;
+            padding: 30px;
+            margin: 20px 0;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+        }
+        .energy-value {
+            font-size: 36px;
+            font-weight: 800;
+        }
+        .energy-label {
+            font-size: 14px;
+            opacity: 0.9;
+            margin-top: 5px;
+        }
+        .stats-grid-pedalada {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card-pedalada {
+            background: white;
+            padding: 15px;
+            border-radius: 12px;
+            text-align: center;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .stat-card-pedalada .valor {
+            font-size: 24px;
+            font-weight: 800;
+            color: #2d3748;
+        }
+        .stat-card-pedalada .label {
+            font-size: 12px;
+            color: #718096;
+            margin-top: 5px;
+        }
+        .btn-pedalar {
+            display: block;
+            width: 100%;
+            padding: 25px;
+            font-size: 24px;
+            font-weight: 800;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin: 20px 0;
+        }
+        .btn-pedalar.iniciar {
+            background: linear-gradient(135deg, #48bb78 0%, #38a169 100%);
+            color: white;
+            box-shadow: 0 10px 30px rgba(72, 187, 120, 0.4);
+        }
+        .btn-pedalar.iniciar:hover {
+            transform: scale(1.02);
+            box-shadow: 0 15px 40px rgba(72, 187, 120, 0.5);
+        }
+        .btn-pedalar.parar {
+            background: linear-gradient(135deg, #f56565 0%, #e53e3e 100%);
+            color: white;
+            box-shadow: 0 10px 30px rgba(245, 101, 101, 0.4);
+        }
+        .btn-pedalar:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+        .alerta-modo {
+            background: #fffaf0;
+            border-left: 4px solid #ed8936;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+        .alerta-modo.simulado {
+            background: #e6fffa;
+            border-left-color: #38b2ac;
+        }
+        .velocidade-controls {
+            background: #fffaf0;
+            border: 2px solid #ed8936;
+            border-radius: 16px;
+            padding: 20px;
+            margin: 20px 0;
+            text-align: center;
+        }
+        .velocidade-controls.simulado-only {
+            display: none;
+        }
+        .velocidade-controls.simulado-only.ativo {
+            display: block;
+        }
+        .velocidade-btn {
+            padding: 8px 16px;
+            margin: 5px;
+            border: 2px solid #ed8936;
+            background: white;
+            border-radius: 20px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        .velocidade-btn.selected {
+            background: #ed8936;
+            color: white;
+        }
+        .grafico-container {
+            background: white;
+            border-radius: 12px;
+            padding: 15px;
+            margin: 20px 0;
+            height: 200px;
+            position: relative;
+        }
+        #grafico-potencia {
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+    {% include 'header.html' %}
+    
+    <div class="container with-header">
+        <div class="pedalada-container">
+            <h1 style="text-align: center; margin-bottom: 10px;">🚴‍♂️ Pedalada</h1>
+            <p style="text-align: center; color: #718096; margin-bottom: 20px;">
+                Olá, {{ nome }}! (RA: {{ ra }})
+            </p>
+            
+            <!-- Status CH340 -->
+            <div id="status-ch340" class="status-ch340 desconectado" style="display: none;">
+                <div class="status-icon" id="ch340-icon">🔌</div>
+                <div class="status-info">
+                    <div class="status-titulo" id="ch340-titulo">Aguardando conexão...</div>
+                    <div class="status-detalhe" id="ch340-detalhe">Inicie a pedalada para conectar</div>
+                    <div class="status-stats" id="ch340-stats"></div>
+                </div>
+            </div>
+            
+            <!-- Alerta de modo -->
+            <div id="alerta-modo" class="alerta-modo {{ 'simulado' if modo == 'simulado' else '' }}">
+                <strong>Modo: {{ modo.upper() }}</strong><br>
+                {% if modo == 'simulado' %}
+                💻 Simulação ativa - Nenhum hardware necessário. Use controles abaixo para ajustar velocidade.
+                {% else %}
+                🔧 Hardware real (CH340) - Certifique-se de que o Arduino está conectado.
+                {% endif %}
+            </div>
+            
+            <!-- Controles de velocidade (só simulação) -->
+            <div id="velocidade-controls" class="velocidade-controls simulado-only {{ 'ativo' if modo == 'simulado' else '' }}">
+                <p><strong>⚡ Velocidade da Simulação</strong></p>
+                <div class="velocidade-buttons">
+                    <button class="velocidade-btn selected" onclick="selecionarVelocidade(1.0, this)">1x</button>
+                    <button class="velocidade-btn" onclick="selecionarVelocidade(2.0, this)">2x</button>
+                    <button class="velocidade-btn" onclick="selecionarVelocidade(5.0, this)">5x</button>
+                    <button class="velocidade-btn" onclick="selecionarVelocidade(10.0, this)">10x</button>
+                </div>
+                <small>Acelera o tempo de simulação (não afeta hardware real)</small>
+            </div>
+            
+            <!-- Seleção de duração -->
+            <h3 style="text-align: center; margin: 20px 0 10px;">⏱️ Duração</h3>
+            <div class="duracao-options" id="duracao-options">
+                <div class="duracao-btn selected" data-duracao="5" onclick="selecionarDuracao(5, this)">
+                    <span class="time">5</span>
+                    <span class="unit">min</span>
+                </div>
+                <div class="duracao-btn" data-duracao="10" onclick="selecionarDuracao(10, this)">
+                    <span class="time">10</span>
+                    <span class="unit">min</span>
+                </div>
+                <div class="duracao-btn" data-duracao="15" onclick="selecionarDuracao(15, this)">
+                    <span class="time">15</span>
+                    <span class="unit">min</span>
+                </div>
+                <div class="duracao-btn" data-duracao="20" onclick="selecionarDuracao(20, this)">
+                    <span class="time">20</span>
+                    <span class="unit">min</span>
+                </div>
+            </div>
+            
+            <!-- Animação e Timer -->
+            <div class="bike-animation" id="bike-anim">🚴‍♂️</div>
+            <div class="timer-display" id="timer">00:00</div>
+            
+            <!-- Display de energia -->
+            <div class="energy-display" id="energy-display" style="display: none;">
+                <div class="energy-value" id="energy-value">0.000000</div>
+                <div class="energy-label">kWh gerados</div>
+            </div>
+            
+            <!-- Stats em tempo real -->
+            <div class="stats-grid-pedalada" id="stats-grid" style="display: none;">
+                <div class="stat-card-pedalada">
+                    <div class="valor" id="potencia-atual">0</div>
+                    <div class="label">Watts (Potência)</div>
+                </div>
+                <div class="stat-card-pedalada">
+                    <div class="valor" id="rpm-atual">0</div>
+                    <div class="label">RPM</div>
+                </div>
+                <div class="stat-card-pedalada">
+                    <div class="valor" id="dinheiro-atual">R$ 0,00</div>
+                    <div class="label">Eco-Coins</div>
+                </div>
+                <div class="stat-card-pedalada">
+                    <div class="valor" id="eficiencia-atual">0</div>
+                    <div class="label">Wh/min</div>
+                </div>
+            </div>
+            
+            <!-- Botão principal -->
+            <button class="btn-pedalar iniciar" id="btn-acao" onclick="togglePedalada()">
+                🚀 INICIAR PEDALADA
+            </button>
+            
+            <!-- Resultado final -->
+            <div id="resultado-final" style="display: none; margin-top: 20px;">
+                <div class="alerta-modo" style="background: #c6f6d5; border-color: #48bb78;">
+                    <h3>🎉 Parabéns! Pedalada concluída!</h3>
+                    <p id="resultado-texto"></p>
+                </div>
+                <a href="{{ url_for('dashboard') }}" class="btn btn-primary" style="display: block; text-align: center; margin-top: 15px;">
+                    ← Voltar ao Dashboard
+                </a>
+            </div>
+        </div>
+    </div>
+    
+    {% include 'bottom_nav.html' %}
+    
+    <script>
+        let pedaladaAtiva = false;
+        let duracaoSelecionada = 5;
+        let velocidadeSimulacao = 1.0;
+        let intervalStatus = null;
+        let tempoInicio = null;
+        let modo = '{{ modo }}';
+        
+        function selecionarDuracao(minutos, elemento) {
+            if (pedaladaAtiva) return;
+            duracaoSelecionada = minutos;
+            document.querySelectorAll('.duracao-btn').forEach(b => b.classList.remove('selected'));
+            elemento.classList.add('selected');
+        }
+        
+        function selecionarVelocidade(vel, elemento) {
+            velocidadeSimulacao = vel;
+            document.querySelectorAll('.velocidade-btn').forEach(b => b.classList.remove('selected'));
+            elemento.classList.add('selected');
+        }
+        
+        async function togglePedalada() {
+            const btn = document.getElementById('btn-acao');
+            
+            if (!pedaladaAtiva) {
+                // Iniciar
+                btn.disabled = true;
+                btn.innerHTML = '<span class="loading-spinner"></span> Conectando...';
+                
+                try {
+                    const response = await fetch('/api/iniciar_pedalada_real', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            duracao: duracaoSelecionada,
+                            velocidade: velocidadeSimulacao
+                        })
+                    });
+                    
+                    const data = await response.json();
+                    
+                    if (data.sucesso) {
+                        pedaladaAtiva = true;
+                        tempoInicio = Date.now();
+                        
+                        // UI ativa
+                        btn.disabled = false;
+                        btn.classList.remove('iniciar');
+                        btn.classList.add('parar');
+                        btn.innerHTML = '⏹️ PARAR PEDALADA';
+                        
+                        document.getElementById('duracao-options').style.opacity = '0.5';
+                        document.getElementById('duracao-options').style.pointerEvents = 'none';
+                        document.getElementById('bike-anim').classList.add('ativo');
+                        document.getElementById('energy-display').style.display = 'block';
+                        document.getElementById('stats-grid').style.display = 'grid';
+                        document.getElementById('resultado-final').style.display = 'none';
+                        
+                        // Mostra status CH340 se modo real
+                        if (data.modo.includes('real')) {
+                            document.getElementById('status-ch340').style.display = 'flex';
+                        }
+                        
+                        // Inicia polling de status
+                        intervalStatus = setInterval(atualizarStatus, 500);
+                        
+                        // Timer
+                        atualizarTimer();
+                        
+                        alert(`✅ ${data.mensagem}`);
+                    } else {
+                        throw new Error(data.erro || 'Erro ao iniciar');
+                    }
+                } catch (error) {
+                    btn.disabled = false;
+                    btn.innerHTML = '🚀 INICIAR PEDALADA';
+                    alert('❌ Erro: ' + error.message);
+                }
+            } else {
+                // Parar
+                pararPedalada();
+            }
+        }
+        
+        async function pararPedalada() {
+            const btn = document.getElementById('btn-acao');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading-spinner"></span> Finalizando...';
+            
+            clearInterval(intervalStatus);
+            
+            try {
+                const response = await fetch('/api/parar_pedalada', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'}
+                });
+                
+                const data = await response.json();
+                
+                if (data.sucesso) {
+                    pedaladaAtiva = false;
+                    
+                    // UI final
+                    btn.style.display = 'none';
+                    document.getElementById('bike-anim').classList.remove('ativo');
+                    document.getElementById('resultado-final').style.display = 'block';
+                    
+                    let msg = `<strong>Energia gerada:</strong> ${data.energia.toFixed(6)} kWh<br>`;
+                    msg += `<strong>Duração:</strong> ${data.duracao} minutos<br>`;
+                    msg += `<strong>Eco-Coins ganhos:</strong> R$ ${data.dinheiro.toFixed(2)}<br>`;
+                    if (data.simulacao) {
+                        msg += `<small>🧪 Modo simulação - valores não computados para ranking</small>`;
+                    }
+                    document.getElementById('resultado-texto').innerHTML = msg;
+                    
+                    // Esconde status CH340
+                    document.getElementById('status-ch340').style.display = 'none';
+                } else {
+                    throw new Error(data.erro || 'Erro ao parar');
+                }
+            } catch (error) {
+                btn.disabled = false;
+                btn.innerHTML = '⏹️ PARAR PEDALADA';
+                alert('❌ Erro: ' + error.message);
+                // Retoma polling
+                intervalStatus = setInterval(atualizarStatus, 500);
+            }
+        }
+        
+        async function atualizarStatus() {
+            try {
+                const response = await fetch('/api/status_pedalada');
+                const data = await response.json();
+                
+                if (data.ativo) {
+                    // Atualiza displays
+                    document.getElementById('energy-value').textContent = data.energia_kwh.toFixed(6);
+                    document.getElementById('potencia-atual').textContent = Math.round(data.potencia_atual || 0);
+                    document.getElementById('rpm-atual').textContent = Math.round(data.rpm_atual || 0);
+                    
+                    // Calcula dinheiro (R$ 2,50/kWh)
+                    const dinheiro = data.energia_kwh * 2.50;
+                    document.getElementById('dinheiro-atual').textContent = 
+                        'R$ ' + dinheiro.toFixed(2);
+                    
+                    // Eficiência
+                    const eficiencia = data.duracao_segundos > 0 ? 
+                        (data.energia_kwh * 1000 / data.duracao_segundos * 60).toFixed(1) : 0;
+                    document.getElementById('eficiencia-atual').textContent = eficiencia;
+                    
+                    // Atualiza status CH340 se disponível
+                    if (data.ch340) {
+                        atualizarStatusCH340(data.ch340);
+                    }
+                }
+            } catch (error) {
+                console.error('Erro ao atualizar status:', error);
+            }
+        }
+        
+        function atualizarStatusCH340(ch340) {
+            const statusDiv = document.getElementById('status-ch340');
+            const icon = document.getElementById('ch340-icon');
+            const titulo = document.getElementById('ch340-titulo');
+            const detalhe = document.getElementById('ch340-detalhe');
+            const stats = document.getElementById('ch340-stats');
+            
+            if (ch340.conectado) {
+                statusDiv.classList.remove('desconectado');
+                statusDiv.classList.add('conectado');
+                icon.textContent = '✅';
+                titulo.textContent = `CH340 Conectado (${ch340.porta})`;
+                detalhe.textContent = `Baud: ${ch340.baud_rate} bps | Taxa de sucesso: ${ch340.taxa_sucesso_pct}%`;
+                
+                stats.innerHTML = `
+                    <span class="stat-item">📦 ${ch340.pacotes_recebidos} pacotes</span>
+                    <span class="stat-item">❌ ${ch340.pacotes_invalidos} erros</span>
+                    <span class="stat-item">⏱️ Timeout: ${ch340.timeout_configurado}s</span>
+                `;
+            } else {
+                statusDiv.classList.remove('conectado');
+                statusDiv.classList.add('desconectado');
+                icon.textContent = '⚠️';
+                titulo.textContent = 'CH340 Desconectado!';
+                detalhe.textContent = 'Tentando reconectar...';
+                stats.innerHTML = '';
+            }
+        }
+        
+        function atualizarTimer() {
+            if (!pedaladaAtiva) return;
+            
+            const decorrido = Math.floor((Date.now() - tempoInicio) / 1000);
+            const minutos = Math.floor(decorrido / 60).toString().padStart(2, '0');
+            const segundos = (decorrido % 60).toString().padStart(2, '0');
+            document.getElementById('timer').textContent = `${minutos}:${segundos}`;
+            
+            // Auto-stop quando atingir duração
+            if (decorrido >= duracaoSelecionada * 60) {
+                pararPedalada();
+                return;
+            }
+            
+            requestAnimationFrame(atualizarTimer);
+        }
+        
+        // Previne sair acidentalmente durante pedalada
+        window.addEventListener('beforeunload', (e) => {
+            if (pedaladaAtiva) {
+                e.preventDefault();
+                e.returnValue = 'Pedalada em andamento! Deseja realmente sair?';
+            }
+        });
+    </script>
+</body>
+</html>
+'''
+
+print("✅ pedalada.html criado!")
+print(f"Tamanho: {len(pedalada_html)} caracteres")

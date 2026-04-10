@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}Impacto da Escola{% endblock %}
+
+{% block content %}
+<div class="admin-container">
+    <h1>🌍 Impacto da Nossa Escola</h1>
+    
+    <div class="big-numbers">
+        <div class="big-number">
+            <div class="number" id="total-kwh">{{ "%.4f"|format(stats.total_geral_kwh) }}</div>
+            <div class="label">kWh gerados no total</div>
+            <div class="icon">⚡</div>
+        </div>
+        
+        <div class="big-number green">
+            <div class="number">{{ "%.1f"|format(co2) }}</div>
+            <div class="label">kg de CO₂ evitados</div>
+            <div class="icon">🌱</div>
+        </div>
+        
+        <div class="big-number blue">
+            <div class="number">{{ "%.1f"|format(arvores) }}</div>
+            <div class="label">árvores equivalentes</div>
+            <div class="icon">🌳</div>
+        </div>
+    </div>
+    
+    <div class="champion-section">
+        <h2>👑 Campeão Atual</h2>
+        <div class="champion-card">
+            <div class="trophy">🏆</div>
+            <div class="info">
+                <div class="name">{{ stats.top_aluno_nome }}</div>
+                <div class="record">Recorde: {{ "%.4f"|format(stats.top_aluno_energia) }} kWh</div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="stats-detail">
+        <div class="detail-card">
+            <h3>📊 Estatísticas</h3>
+            <ul>
+                <li><strong>{{ stats.total_alunos_ativos }}</strong> alunos participando</li>
+                <li><strong>{{ stats.total_sessoes }}</strong> pedaladas realizadas</li>
+                <li>Média por sessão: <strong>{{ "%.4f"|format(stats.media_geral_kwh) }}</strong> kWh</li>
+                <li>Recorde absoluto: <strong>{{ "%.4f"|format(stats.max_geral_kwh) }}</strong> kWh</li>
+            </ul>
+        </div>
+        
+        <div class="detail-card">
+            <h3>💡 Sabia que?</h3>
+            <p>A energia que vocês geraram poderia:</p>
+            <ul>
+                <li>💡 Manter <strong>{{ (stats.total_geral_kwh * 100)|int }}</strong> lâmpadas LED ligadas por 1 hora</li>
+                <li>📱 Carregar <strong>{{ (stats.total_geral_kwh * 50)|int }}</strong> celulares</li>
+                <li>💻 Rodar um notebook por <strong>{{ (stats.total_geral_kwh * 10)|int }}</strong> horas</li>
+            </ul>
+        </div>
+    </div>
+</div>
+{% endblock %}
